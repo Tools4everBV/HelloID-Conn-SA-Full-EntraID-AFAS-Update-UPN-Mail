@@ -14,6 +14,7 @@ By using this delegated form, you can update User Principal Name (UPN), Mail, an
  4. The entered values are validated for uniqueness in Entra ID (checks userPrincipalName, mail, mailNickname, and proxyAddresses)
  5. UPN, Mail, and Mail Nickname attributes are updated in Entra ID
  6. Mail attribute (EmAd) is updated in AFAS Profit Employee (if mail change is requested and employeeID is available)
+ 7. Mail (EmAd) and/or UPN (Upn) are updated in AFAS Profit User (if the change is requested, employeeID is available and the employee has an AFAS user)
 
 ## Getting started
 ### Requirements
@@ -51,8 +52,10 @@ $fileContentBytes = [System.IO.File]::ReadAllBytes("$pfxPath")
   - AFAS OAuth credentials:
     - ClientId
     - ClientSecret
-  - Access to the `T4E_HelloID_Users_v2` GET connector: [HelloID-Conn-Prov-Target-AFAS-Profit-Employees](https://github.com/Tools4everBV/HelloID-Conn-Prov-Target-AFAS-Profit-Employees)
+  - Access to the `T4E_HelloID_Target_Employees` GET connector: [HelloID-Conn-Prov-Target-AFAS-Profit-Employees](https://github.com/Tools4everBV/HelloID-Conn-Prov-Target-AFAS-Profit-Employees)
+  - Access to the `T4E_HelloID_Target_Users` GET connector: [HelloID-Conn-Prov-Target-AFAS-Profit-Users](https://github.com/Tools4everBV/HelloID-Conn-Prov-Target-AFAS-Profit-Users)
   - Access to the `KnEmployee` UPDATE connector for updating employee records
+  - Access to the `KnUser` UPDATE connector for updating user records
 
 ### Connection settings
 
@@ -77,7 +80,7 @@ The following user-defined variables are used by the connector and should be con
 
 ### Conditional Updates
 - **Boolean Controls**: The form includes boolean checkboxes (`blnUPN` and `blnMail`) that allow users to selectively choose which attributes to update. Only the selected attributes will be included in the update request to Entra ID.
-- **AFAS Updates**: AFAS employee records are only updated if the mail attribute change is requested (`blnMail` is true) and an `employeeID` is available for the user.
+- **AFAS Updates**: AFAS is only updated when an `employeeID` is available for the user. The AFAS employee (`EmAd`) is only updated when the mail change is requested (`blnMail`). The AFAS user is updated with `EmAd` when the mail change is requested and with `Upn` when the UPN change is requested (`blnUPN`). When the employee has no AFAS user (`UsId`), the AFAS user update is skipped.
 
 ### Uniqueness Validation
 - **Comprehensive Validation**: Before updating, the connector validates that the new UPN and mail values are unique in Entra ID. This includes checking:
@@ -92,7 +95,7 @@ The following user-defined variables are used by the connector and should be con
 - **User Control**: Users have no direct control over the Mail Nickname value, it is determined automatically by the mail address
 
 ### AFAS Employee Correlation
-- **Employee ID Matching**: The connector correlates Entra ID users to AFAS employees using the `employeeID` attribute in Entra ID, which should match the `Medewerker` field in AFAS.
+- **Employee ID Matching**: The connector correlates Entra ID users to AFAS employees using the `employeeID` attribute in Entra ID, which should match the employee number (`EmId`) in AFAS.
 - **Skip When Missing**: If no `employeeID` is available for an Entra ID user, the AFAS update will be skipped with an informational message.
 
 ## Development resources
@@ -108,11 +111,13 @@ The following endpoints are used by the connector:
 | /v1.0/users/{id} | PATCH  | Update user attributes (UPN, mail, mailNickname) |
 
 #### AFAS Profit REST API
-| Endpoint                         | Method | Description                                      |
-|----------------------------------|--------|--------------------------------------------------|
-| /oauth/token                     | POST   | Retrieve OAuth access token (client credentials) |
-| /connectors/T4E_HelloID_Users_v2 | GET    | Retrieve employee information (custom connector) |
-| /connectors/KnEmployee           | PUT    | Update employee records (mail attribute)         |
+| Endpoint                                 | Method | Description                                      |
+|------------------------------------------|--------|--------------------------------------------------|
+| /oauth/token                             | POST   | Retrieve OAuth access token (client credentials) |
+| /connectors/T4E_HelloID_Target_Employees | GET    | Retrieve employee information (custom connector) |
+| /connectors/T4E_HelloID_Target_Users     | GET    | Retrieve user information (custom connector)     |
+| /connectors/KnEmployee                   | PUT    | Update employee records (mail attribute)         |
+| /connectors/KnUser                       | PUT    | Update user records (mail and/or UPN attribute)  |
 
 ### API documentation
 
