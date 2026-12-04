@@ -1,7 +1,7 @@
 #######################################################################
 # Template: HelloID SA Powershell data source
-# Name:     entra-id-account-update-mail-upn-and-AFAS-user | Entra-ID-Uniqueness-Validation
-# Date:     18-02-2026
+# Name:     Entra-ID-AFAS-account-update-mail-upn | Entra-ID-Uniqueness-Validation
+# Date:     04-12-2026
 #######################################################################
 
 # For basic information about powershell data sources see:
@@ -16,9 +16,13 @@ $VerbosePreference = "SilentlyContinue"
 $InformationPreference = "Continue"
 $WarningPreference = "Continue"
 
+# Enable TLS1.2
+[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
+
 $outputText = [System.Collections.Generic.List[PSCustomObject]]::new()
 
 # global variables (Automation --> Variable library):
+# Entra ID
 $TenantId = $EntraIdTenantId
 $AppId = $EntraIdAppId
 $CertificateBase64String = $EntraIdCertificateBase64String
@@ -39,7 +43,7 @@ $mailNicknameNew = if ($changeMail -and -not [string]::IsNullOrWhiteSpace($mailN
 
 #endregion init
 
-#region functions
+#region Entra ID functions
 function Get-MSEntraAccessToken {
     [CmdletBinding()]
     param(
@@ -87,7 +91,7 @@ function Get-MSEntraAccessToken {
         $signatureInput = "$base64Header.$base64Payload"
         $signature = $rsa.SignData([Text.Encoding]::UTF8.GetBytes($signatureInput), 'SHA256')
         $base64Signature = [System.Convert]::ToBase64String($signature).Replace('+', '-').Replace('/', '_').Replace('=', '')
-	
+
         # Extract the private key from the certificate
         if (-not $Certificate.HasPrivateKey -or -not $Certificate.PrivateKey) {
             throw "The certificate does not have a private key."
@@ -179,7 +183,7 @@ function Resolve-MicrosoftGraphAPIError {
         Write-Output $httpErrorObj
     }
 }
-#endregion functions
+#endregion Entra ID functions
 
 #region lookup
 try {
@@ -194,34 +198,37 @@ try {
             })
     }
 
-    if ($changeUpn -and $upnCurrent -eq $upnNew) {
-        $outputText.Add([PSCustomObject]@{
-                Message  = "UPN [$upnCurrent] not changed"
-                IsError  = $true
-                Property = "UPN"
-            })
-    } elseif ($changeUpn -and [string]::IsNullOrWhiteSpace($upnNew)) {
+    # UPN is case-sensitive, so a change of only the casing is allowed. Mail is not: Exchange Online keeps the casing of the existing address
+    if ($changeUpn -and [string]::IsNullOrWhiteSpace($upnNew)) {
         $outputText.Add([PSCustomObject]@{
                 Message  = "UPN [$upnCurrent] is empty"
                 IsError  = $true
                 Property = "UPN"
             })
     }
-
-    if ($changeMail -and $mailCurrent -eq $mailNew) {
+    elseif ($changeUpn -and $upnCurrent -ceq $upnNew) {
         $outputText.Add([PSCustomObject]@{
-                Message  = "Mail [$mailCurrent] not changed"
+                Message  = "UPN [$upnCurrent] not changed"
                 IsError  = $true
-                Property = "mail"
+                Property = "UPN"
             })
-    } elseif ($changeMail -and [string]::IsNullOrWhiteSpace($mailNew)) {
+    }
+
+    if ($changeMail -and [string]::IsNullOrWhiteSpace($mailNew)) {
         $outputText.Add([PSCustomObject]@{
                 Message  = "Mail [$mailCurrent] is empty"
                 IsError  = $true
                 Property = "mail"
             })
     }
-    
+    elseif ($changeMail -and $mailCurrent -eq $mailNew) {
+        $outputText.Add([PSCustomObject]@{
+                Message  = "Mail [$mailCurrent] not changed"
+                IsError  = $true
+                Property = "mail"
+            })
+    }
+
     if (-not($outputText.isError -contains $true)) {
         $actionMessage = "checking Entra ID for uniqueness"
 
@@ -229,29 +236,31 @@ try {
         Write-Information 'Checking Entra ID for uniqueness, connecting to MS-Entra'
         $certificate = Get-MSEntraCertificate
         $entraToken = Get-MSEntraAccessToken -Certificate $certificate
-    
+
         #Add the authorization header to the request
         $authorization = @{
             Authorization  = "Bearer $entraToken";
             'Content-Type' = "application/json";
             Accept         = "application/json";
-        } 
+        }
 
         $graphApiUrl = "https://graph.microsoft.com/v1.0/users"
         $select = '&$select=id,displayName,userPrincipalName,mail,mailNickname,proxyAddresses' + '&$top=999'
-        
+
         # Build filter dynamically based on what's being changed
         $filterConditions = [System.Collections.Generic.List[string]]::new()
         if ($changeUpn) {
             $filterConditions.Add("userPrincipalName eq '$upnNew'")
-            $filterConditions.Add("proxyAddresses/any(p:p eq '$upnNew')")
+            $filterConditions.Add("proxyAddresses/any(p:p eq 'SMTP:$upnNew')")
+            $filterConditions.Add("proxyAddresses/any(p:p eq 'smtp:$upnNew')")
         }
         if ($changeMail) {
             $filterConditions.Add("mail eq '$mailNew'")
-            $filterConditions.Add("proxyAddresses/any(p:p eq '$mailNew')")
+            $filterConditions.Add("proxyAddresses/any(p:p eq 'SMTP:$mailNew')")
+            $filterConditions.Add("proxyAddresses/any(p:p eq 'smtp:$mailNew')")
             $filterConditions.Add("mailNickname eq '$mailNicknameNew'")
         }
-        
+
         $filter = $filterConditions -join ' or '
         $searchUri = $graphApiUrl + '?$filter=' + $filter + $select
 
@@ -268,15 +277,11 @@ try {
         while (![string]::IsNullOrEmpty($entraIDUsersResponse.'@odata.nextLink')) {
             $entraIDUsersResponse = Invoke-RestMethod -Uri $entraIDUsersResponse.'@odata.nextLink' -Method Get -Headers $authorization -Verbose:$false
             $entraIDUsers += $entraIDUsersResponse.value
-        }  
-
-        
-        Write-Warning "user: [$($entraIDUsers | ConvertTo-Json)]"
+        }
 
         # Filter out the user that will be updated
         $filteredEntraIDUsers = $entraIDUsers | Where-Object { $_.id -ne $userId }
-
-        Write-Warning "filteredUsers: [$($filteredEntraIDUsers | ConvertTo-Json)]"
+        Write-Information "Result count: $(@($filteredEntraIDUsers).Count)"
 
         foreach ($record in $filteredEntraIDUsers) {
             if ($record.userPrincipalName -eq $upnNew -and $changeUpn) {
@@ -314,11 +319,11 @@ try {
                         Property = "proxyAddresses"
                     })
             }
-            
+
         }
     }
 
-    if ($outputText.isError -contains - $true) {
+    if ($outputText.isError -contains $true) {
         $outputMessage = "Invalid:"
     }
     else {
@@ -348,7 +353,7 @@ try {
         $outputMessage += "`n" + $($text.Message)
     }
 
-    Write-Output $outputMessage      
+    Write-Output $outputMessage
 }
 catch {
     $ex = $PSItem
@@ -364,7 +369,6 @@ catch {
     }
     Write-Warning $warningMessage
     Write-Error $auditMessage
-}  
+}
 #endregion lookup
-
 

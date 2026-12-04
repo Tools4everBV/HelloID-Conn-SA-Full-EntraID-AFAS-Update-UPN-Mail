@@ -18,6 +18,14 @@ All notable changes to this project will be documented in this file. The format 
 - Changed the AFAS update to only send changed fields and to clear a field with an empty string when the new value is empty.
 - Changed AFAS error handling: the task fails with a clear message when no employee or multiple employees are found, or when the person number (`BcCo`) or a mapped field is missing in the GetConnector.
 - Changed the AFAS OAuth token to be requested once for both the employee and the user update.
+- Changed the task script to the structure of HelloID-Conn-SA-Full-EntraID-AFAS-Update-UPN-Mail: a header, an init region with all global and form variables, a functions region and one region per system, with the same AFAS region in all AFAS tasks.
+- Changed the datasource scripts to the same structure and Entra ID functions as the task script.
+- Changed the "not changed" check of the uniqueness validation to be case-sensitive for the UPN, so a change of only the casing is allowed. For mail the check stays case-insensitive, because Exchange Online keeps the casing of the existing address.
+- Changed the comparison with the current AFAS values to be case-sensitive, so a change of only the casing is sent to AFAS.
+
+### Fixed
+- The uniqueness validation wrote the found users as warnings to the log.
+- The uniqueness validation did not find a proxy address that is only an alias, because Microsoft Graph was searched without the `smtp:` prefix.
 
 ## [3.0.0] - 29-09-2026
 

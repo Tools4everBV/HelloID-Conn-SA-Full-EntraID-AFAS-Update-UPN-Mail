@@ -1,7 +1,7 @@
 #######################################################################
 # Template: HelloID SA Delegated form task
-# Name:     Entra ID AFAS Account - Update mail/upn
-# Date:     18-02-2026
+# Name:     Entra ID AFAS Account - Update mail OR upn
+# Date:     04-12-2026
 #######################################################################
 
 # For basic information about delegated form tasks see:
@@ -15,6 +15,9 @@
 $VerbosePreference = "SilentlyContinue"
 $InformationPreference = "Continue"
 $WarningPreference = "Continue"
+
+# Enable TLS1.2
+[System.Net.ServicePointManager]::SecurityProtocol = [System.Net.ServicePointManager]::SecurityProtocol -bor [System.Net.SecurityProtocolType]::Tls12
 
 # global variables (Automation --> Variable library):
 # Entra ID
@@ -96,7 +99,7 @@ function Get-MSEntraAccessToken {
         $signatureInput = "$base64Header.$base64Payload"
         $signature = $rsa.SignData([Text.Encoding]::UTF8.GetBytes($signatureInput), 'SHA256')
         $base64Signature = [System.Convert]::ToBase64String($signature).Replace('+', '-').Replace('/', '_').Replace('=', '')
-	
+
         # Extract the private key from the certificate
         if (-not $Certificate.HasPrivateKey -or -not $Certificate.PrivateKey) {
             throw "The certificate does not have a private key."
@@ -193,17 +196,17 @@ function Resolve-MicrosoftGraphAPIError {
 #region EntraID
 try {
     $actionMessage = "updating Entra ID user"
-    
+
     # Calculate mailnickname automatically from mail (part before @)
     $newMailNickname = if ($changeMail -and -not [string]::IsNullOrWhiteSpace($newMail)) { $newMail.Split("@")[0] }
-    
+
     # Build account object dynamically based on what should be changed
     $account = [PSCustomObject]@{}
-    
+
     if ($changeUpn) {
         $account | Add-Member -MemberType NoteProperty -Name 'userPrincipalName' -Value $newUPN
     }
-    
+
     if ($changeMail) {
         $account | Add-Member -MemberType NoteProperty -Name 'mail' -Value $newMail
         $account | Add-Member -MemberType NoteProperty -Name 'mailNickname' -Value $newMailNickname
@@ -219,13 +222,13 @@ try {
         'Content-Type' = "application/json";
         Accept         = "application/json";
     }
- 
+
     $baseUpdateUri = "https://graph.microsoft.com/"
     $updateUri = $baseUpdateUri + "v1.0/users/$($entraidGUID)"
     $body = $account | ConvertTo-Json -Depth 10
 
     $null = Invoke-RestMethod -Uri $updateUri -Method PATCH -Headers $authorization -Body $body -Verbose:$false
-    
+
     # Build success message based on what was changed
     $changedAttributes = @()
     if ($changeUpn) {
@@ -238,15 +241,15 @@ try {
     $auditMessage = "Successfully updated Entra ID user [$displayName] attributes $($changedAttributes -join ' and ')"
     Write-Information $auditMessage
     $Log = @{
-        Action            = "UpdateAccount" # optional. ENUM (undefined = default) 
-        System            = "Entra ID" # optional (free format text) 
+        Action            = "UpdateAccount" # optional. ENUM (undefined = default)
+        System            = "Entra ID" # optional (free format text)
         Message           = $auditMessage
-        IsError           = $false # optional. Elastic reporting purposes only. (default = $false. $true = Executed action returned an error) 
-        TargetDisplayName = $displayName # optional (free format text) 
-        TargetIdentifier  = $([string]$entraidGUID) # optional (free format text) 
+        IsError           = $false # optional. Elastic reporting purposes only. (default = $false. $true = Executed action returned an error)
+        TargetDisplayName = $displayName # optional (free format text)
+        TargetIdentifier  = $([string]$entraidGUID) # optional (free format text)
     }
-    #send result back  
-    Write-Information -Tags "Audit" -MessageData $log    
+    #send result back
+    Write-Information -Tags "Audit" -MessageData $log
 }
 catch {
     $ex = $PSItem
@@ -261,18 +264,19 @@ catch {
         $warningMessage = "Error at Line [$($ex.InvocationInfo.ScriptLineNumber)]: $($ex.InvocationInfo.Line). Error: $($ex.Exception.Message)"
     }
     $Log = @{
-        Action            = "UpdateAccount" # optional. ENUM (undefined = default) 
-        System            = "Entra ID" # optional (free format text) 
-        Message           = $auditMessage # required (free format text) 
-        IsError           = $true # optional. Elastic reporting purposes only. (default = $false. $true = Executed action returned an error) 
-        TargetDisplayName = $displayName # optional (free format text) 
-        TargetIdentifier  = $([string]$entraidGUID) # optional (free format text) 
+        Action            = "UpdateAccount" # optional. ENUM (undefined = default)
+        System            = "Entra ID" # optional (free format text)
+        Message           = $auditMessage # required (free format text)
+        IsError           = $true # optional. Elastic reporting purposes only. (default = $false. $true = Executed action returned an error)
+        TargetDisplayName = $displayName # optional (free format text)
+        TargetIdentifier  = $([string]$entraidGUID) # optional (free format text)
     }
     Write-Information -Tags "Audit" -MessageData $log
     Write-Warning $warningMessage
     Write-Error $auditMessage
 }
 #endregion EntraID
+
 
 
 #region AFAS functions
@@ -459,14 +463,14 @@ else {
                     throw "AFAS employee [$employeeID] is missing required person number [BcCo]. Verify the output of GetConnector [$getConnectorEmployees]"
                 }
 
-                # Compare the mapped values with the current AFAS values. Only changed fields are sent. AFAS returns empty fields as null, which compares as an empty string.
+                # Compare the mapped values with the current AFAS values. Only changed fields are sent; the comparison is case-sensitive, so a change of only the casing is sent too. AFAS returns empty fields as null, which compares as an empty string.
                 $propertiesChanged = [System.Collections.Generic.List[object]]::new()
                 foreach ($fieldName in $afasFields.Keys) {
                     $currentProperty = $currentAccount.PSObject.Properties[$fieldName]
                     if ($null -eq $currentProperty) {
                         throw "Field [$fieldName] is not available in GetConnector [$getConnectorEmployees]. Add the field with the AFAS field code as field id"
                     }
-                    if ([string]$currentProperty.Value -ne $afasFields[$fieldName]) {
+                    if ([string]$currentProperty.Value -cne $afasFields[$fieldName]) {
                         $propertiesChanged.Add([PSCustomObject]@{
                                 Name     = $fieldName
                                 OldValue = [string]$currentProperty.Value
@@ -609,14 +613,14 @@ else {
                 Write-Information -Tags "Audit" -MessageData $log
             }
             else {
-                # Compare the mapped values with the current AFAS values. Only changed fields are sent. AFAS returns empty fields as null, which compares as an empty string.
+                # Compare the mapped values with the current AFAS values. Only changed fields are sent; the comparison is case-sensitive, so a change of only the casing is sent too. AFAS returns empty fields as null, which compares as an empty string.
                 $propertiesChanged = [System.Collections.Generic.List[object]]::new()
                 foreach ($fieldName in $afasUserFields.Keys) {
                     $currentProperty = $currentUser.PSObject.Properties[$fieldName]
                     if ($null -eq $currentProperty) {
                         throw "Field [$fieldName] is not available in GetConnector [$getConnectorUsers]. Add the field with the AFAS field code as field id"
                     }
-                    if ([string]$currentProperty.Value -ne $afasUserFields[$fieldName]) {
+                    if ([string]$currentProperty.Value -cne $afasUserFields[$fieldName]) {
                         $propertiesChanged.Add([PSCustomObject]@{
                                 Name     = $fieldName
                                 OldValue = [string]$currentProperty.Value
@@ -692,3 +696,4 @@ else {
     }
 }
 #endregion AFAS
+
