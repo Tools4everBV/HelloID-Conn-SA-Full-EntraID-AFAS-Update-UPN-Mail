@@ -27,6 +27,12 @@ All notable changes to this project will be documented in this file. The format 
 - The uniqueness validation wrote the found users as warnings to the log.
 - The uniqueness validation did not find a proxy address that is only an alias, because Microsoft Graph was searched without the `smtp:` prefix.
 
+## [3.0.1] - 2026-11-17
+
+### Fixed
+
+- Boolean values (`blnMail`, `blnUPN`) are now checked for null or empty before `[System.Convert]::ToBoolean()`, so a switch that was not touched in the form no longer causes an error
+
 ## [3.0.0] - 29-09-2026
 
 ### Changed
